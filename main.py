@@ -5,7 +5,7 @@
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Optional
 
 import pandas as pd
 from loguru import logger
@@ -167,35 +167,60 @@ class BillProcessor:
         self.reader = BillReader(config)
 
     def merge_bills(
-        self, alipay_path: Path | str, wechat_path: Path | str, output_path: Path | str
+        self,
+        output_path: Path | str,
+        alipay_path: Optional[Path | str] = None,
+        wechat_path: Optional[Path | str] = None
     ) -> pd.DataFrame:
         """
-        合并支付宝和微信账单
-
+        合并支付宝和微信账单 (至少提供一个).
+        
         Args:
-            alipay_path: 支付宝账单路径
-            wechat_path: 微信账单路径
             output_path: 输出文件路径
-
+            alipay_path: 支付宝账单路径 (可选)
+            wechat_path: 微信账单路径 (可选)
+            
         Returns:
             合并后的 DataFrame
+            
+        Raises:
+            ValueError: 如果两个账单路径均未提供或均无效.
         """
-        # 读取两个账单
-        alipay_df = self.reader.read_alipay(alipay_path)
-        wechat_df = self.reader.read_wechat(wechat_path)
+        dfs_to_merge = []
+        
+        # 读取支付宝账单
+        if alipay_path:
+            try:
+                alipay_df = self.reader.read_alipay(alipay_path)
+                alipay_df = self._filter_invalid_records(alipay_df)
+                dfs_to_merge.append(alipay_df)
+                logger.info(f"已加载支付宝账单: {len(alipay_df)} 条有效记录")
+            except Exception as e:
+                logger.warning(f"加载支付宝账单 {alipay_path} 失败: {e}")
+        
+        # 读取微信账单
+        if wechat_path:
+            try:
+                wechat_df = self.reader.read_wechat(wechat_path)
+                wechat_df = self._filter_invalid_records(wechat_df)
+                dfs_to_merge.append(wechat_df)
+                logger.info(f"已加载微信账单: {len(wechat_df)} 条有效记录")
+            except Exception as e:
+                logger.warning(f"加载微信账单 {wechat_path} 失败: {e}")
 
-        # 过滤无效记录
-        alipay_df = self._filter_invalid_records(alipay_df)
-        wechat_df = self._filter_invalid_records(wechat_df)
-
+        # 检查是否至少有一个账单被成功读取
+        if not dfs_to_merge:
+            logger.error("未提供任何有效的账单文件，无法合并。")
+            raise ValueError("至少需要提供一个有效的支付宝或微信账单文件。")
+            
         # 合并
-        merged_df = pd.concat([alipay_df, wechat_df], ignore_index=True)
-
+        merged_df = pd.concat(dfs_to_merge, ignore_index=True)
+        
         # 保存
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        merged_df.to_csv(output_path, index=False, encoding="utf-8-sig")
-
+        merged_df.to_csv(output_path, index=False, encoding='utf-8-sig')
+        
         logger.info(f"成功合并账单，共 {len(merged_df)} 条记录，已保存至 {output_path}")
         return merged_df
 
